@@ -47,7 +47,6 @@ const latestTag = run(
   [
     "release",
     "view",
-    "latest",
     "--repo",
     publicRepository,
     "--json",
