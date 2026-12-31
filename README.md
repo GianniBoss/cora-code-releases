@@ -10,7 +10,7 @@ La app de escritorio busca aquí versiones nuevas cada 30 minutos y se actualiza
 
 ## Publicar
 
-Desde **Actions → Desktop release → Run workflow** se compilan los instaladores para Windows, Mac y Linux y se publica la release. La automatización consulta `GianniBoss/cora-code`, conserva la versión preparada si aún no está publicada y después incrementa automáticamente el parche. Las notas públicas solo incluyen Novedades y Correcciones.
+Desde **Actions → Desktop release → Run workflow** puedes compilar todas las plataformas y publicar la release, o elegir Windows, macOS y Linux en cualquier combinación para generar artefactos de Actions sin publicar una release parcial. La automatización consulta `GianniBoss/cora-code`, conserva la versión preparada si aún no está publicada y después incrementa automáticamente el parche. Las notas públicas solo incluyen Novedades y Correcciones.
 
 La workflow requiere los secretos `PRIVATE_SOURCE_TOKEN` (Contents read/write solo en el repositorio privado) y `DESKTOP_OAUTH_CLIENT_ID` / `DESKTOP_OAUTH_CLIENT_SECRET` para crear el instalador de escritorio.
 
