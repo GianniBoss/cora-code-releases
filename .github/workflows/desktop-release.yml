@@ -1,0 +1,152 @@
+name: Desktop release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Select and prepare the version
+    runs-on: ubuntu-24.04
+    outputs:
+      source_sha: ${{ steps.prepare.outputs.source_sha }}
+      version: ${{ steps.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - name: Check release secrets
+        env:
+          PRIVATE_SOURCE_TOKEN: ${{ secrets.PRIVATE_SOURCE_TOKEN }}
+          DESKTOP_OAUTH_CLIENT_ID: ${{ secrets.DESKTOP_OAUTH_CLIENT_ID }}
+          DESKTOP_OAUTH_CLIENT_SECRET: ${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET }}
+        run: |
+          if [ -z "$PRIVATE_SOURCE_TOKEN" ]; then
+            echo "::error::Configure PRIVATE_SOURCE_TOKEN with Contents read/write access to GianniBoss/cora-code."
+            exit 1
+          fi
+          if [ -z "$DESKTOP_OAUTH_CLIENT_ID" ] || [ -z "$DESKTOP_OAUTH_CLIENT_SECRET" ]; then
+            echo "::error::Configure DESKTOP_OAUTH_CLIENT_ID and DESKTOP_OAUTH_CLIENT_SECRET in this public repository."
+            exit 1
+          fi
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: GianniBoss/cora-code
+          ref: main
+          path: source
+          token: ${{ secrets.PRIVATE_SOURCE_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24.23.0
+          package-manager-cache: false
+      - id: prepare
+        name: Select version and update the private source if needed
+        env:
+          SOURCE_PATH: source
+          GH_TOKEN: ${{ github.token }}
+          PUBLIC_REPOSITORY: ${{ github.repository }}
+        run: node scripts/prepare-desktop-release.mjs
+
+  build:
+    name: Build ${{ matrix.platform }} ${{ matrix.arch }}
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            arch: x64
+            runner: windows-2025
+            files: source/apps/desktop/release/*.exe
+          - platform: macos
+            arch: x64
+            runner: macos-15-intel
+            files: |
+              source/apps/desktop/release/*.dmg
+              source/apps/desktop/release/*.zip
+          - platform: macos
+            arch: arm64
+            runner: macos-15
+            files: |
+              source/apps/desktop/release/*.dmg
+              source/apps/desktop/release/*.zip
+          - platform: linux
+            arch: x64
+            runner: ubuntu-24.04
+            files: |
+              source/apps/desktop/release/*.AppImage
+              source/apps/desktop/release/*.deb
+
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: GianniBoss/cora-code
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          path: source
+          token: ${{ secrets.PRIVATE_SOURCE_TOKEN }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24.23.0
+          cache: pnpm
+      - name: Install dependencies
+        working-directory: source
+        run: pnpm install --frozen-lockfile
+      - name: Build desktop installer
+        working-directory: source
+        env:
+          GITHUB_OAUTH_CLIENT_ID: ${{ secrets.DESKTOP_OAUTH_CLIENT_ID }}
+          GITHUB_OAUTH_CLIENT_SECRET: ${{ secrets.DESKTOP_OAUTH_CLIENT_SECRET }}
+        run: pnpm desktop:build
+      - name: Check packaged OAuth configuration
+        working-directory: source
+        run: node scripts/release/verify-packaged-oauth.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish public release
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          repository: GianniBoss/cora-code
+          ref: ${{ needs.prepare.outputs.source_sha }}
+          path: source
+          token: ${{ secrets.PRIVATE_SOURCE_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24.23.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*
+          path: source/apps/desktop/release
+          merge-multiple: true
+      - name: Create or verify the source tag
+        env:
+          SOURCE_PATH: source
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+        run: node scripts/tag-private-release.mjs
+      - name: Publish Windows, Mac, and Linux installers
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/publish-desktop-release.mjs
