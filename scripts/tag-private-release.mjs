@@ -36,7 +36,18 @@ if (existing.status === 0) {
   }
   console.log(`Verified existing private source tag ${tag}`);
 } else {
-  git(["tag", "-a", tag, sourceSha, "-m", `Cora Code ${version}`]);
+  git([
+    "-c",
+    "user.name=github-actions[bot]",
+    "-c",
+    "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+    "tag",
+    "-a",
+    tag,
+    sourceSha,
+    "-m",
+    `Cora Code ${version}`,
+  ]);
   git(["push", "origin", `refs/tags/${tag}`]);
   console.log(`Created private source tag ${tag}`);
 }
