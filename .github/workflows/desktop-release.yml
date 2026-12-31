@@ -99,6 +99,7 @@ jobs:
         with:
           node-version: 24.23.0
           cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
       - name: Install dependencies
         working-directory: source
         run: pnpm install --frozen-lockfile
