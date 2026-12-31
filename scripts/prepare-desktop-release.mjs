@@ -6,6 +6,9 @@ import { spawnSync } from "node:child_process";
 const source = resolve(process.env.SOURCE_PATH ?? "source");
 const publicRepository = process.env.PUBLIC_REPOSITORY ?? "";
 const output = process.env.GITHUB_OUTPUT;
+const { changelogNotes } = await import(
+  pathToFileURL(resolve(source, "scripts/release/changelog-notes.mjs")).href
+);
 
 function run(command, args, cwd = source) {
   const result = spawnSync(command, args, {
@@ -60,6 +63,30 @@ parseVersion(latestVersion);
 const manifestPath = resolve(source, "package.json");
 const currentVersion = JSON.parse(readFileSync(manifestPath, "utf8")).version;
 parseVersion(currentVersion);
+const desktopVersion = JSON.parse(
+  readFileSync(resolve(source, "apps/desktop/package.json"), "utf8"),
+).version;
+const configVersion = JSON.parse(
+  readFileSync(resolve(source, "packages/config/package.json"), "utf8"),
+).version;
+const pluginVersion = JSON.parse(
+  readFileSync(resolve(source, "packages/plugin-sdk/package.json"), "utf8"),
+).version;
+const chart = readFileSync(resolve(source, "charts/cora/Chart.yaml"), "utf8");
+const chartField = (name) =>
+  chart.match(new RegExp(`^${name}:\\s*[\"']?([^\\s\"']+)[\"']?\\s*$`, "m"))?.[1];
+const versions = [
+  desktopVersion,
+  configVersion,
+  pluginVersion,
+  chartField("version"),
+  chartField("appVersion"),
+];
+if (
+  versions.some((value) => value !== currentVersion)
+) {
+  throw new Error("Package and Helm versions must match before release");
+}
 const version =
   compareVersions(currentVersion, latestVersion) > 0
     ? currentVersion
@@ -77,22 +104,22 @@ if (version !== currentVersion) {
       `Add a top-level "## Unreleased" section to CHANGELOG.md before preparing ${version}.`,
     );
   }
-  run(process.execPath, ["scripts/release/apply-version.mjs", version]);
   changelog = changelog.replace(
     unreleased,
     `## ${version} (${new Date().toISOString().slice(0, 10)})`,
   );
+  if (!changelogNotes(changelog, version)) {
+    throw new Error(
+      `Add Novedades or Correcciones under "## Unreleased" before preparing ${version}.`,
+    );
+  }
+  run(process.execPath, ["scripts/release/apply-version.mjs", version]);
   writeFileSync(changelogPath, changelog);
 
   run("git", [
-    "add",
-    "--",
-    "package.json",
-    "apps/desktop/package.json",
-    "packages/config/package.json",
-    "packages/plugin-sdk/package.json",
-    "charts/cora/Chart.yaml",
-    "CHANGELOG.md",
+    "add", "--", "package.json", "apps/desktop/package.json",
+    "packages/config/package.json", "packages/plugin-sdk/package.json",
+    "charts/cora/Chart.yaml", "CHANGELOG.md",
   ]);
   run("git", [
     "-c",
@@ -106,9 +133,6 @@ if (version !== currentVersion) {
   run("git", ["push", "origin", "HEAD:main"]);
 }
 
-const { changelogNotes } = await import(
-  pathToFileURL(resolve(source, "scripts/release/changelog-notes.mjs")).href
-);
 if (!changelogNotes(readFileSync(changelogPath, "utf8"), version)) {
   throw new Error(
     `CHANGELOG.md has no public Novedades or Correcciones for ${version}.`,
