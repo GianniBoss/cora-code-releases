@@ -23,6 +23,7 @@ jobs:
     outputs:
       source_sha: ${{ steps.prepare.outputs.source_sha || steps.current.outputs.source_sha }}
       version: ${{ steps.prepare.outputs.version || steps.current.outputs.version }}
+      build_matrix: ${{ steps.select-matrix.outputs.build_matrix }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
       - name: Validate platform selection
@@ -33,6 +34,28 @@ jobs:
             echo "::error::Choose all, windows, macos, linux, or a comma-separated combination."
             exit 1
           fi
+      - id: select-matrix
+        name: Select desktop build platforms
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          node <<'NODE'
+          const all = [
+            { platform: "windows", arch: "x64", runner: "windows-2025", files: "source/apps/desktop/release/*.exe" },
+            { platform: "macos", arch: "x64", runner: "macos-15-intel", files: "source/apps/desktop/release/*.dmg\nsource/apps/desktop/release/*.zip" },
+            { platform: "macos", arch: "arm64", runner: "macos-15", files: "source/apps/desktop/release/*.dmg\nsource/apps/desktop/release/*.zip" },
+            { platform: "linux", arch: "x64", runner: "ubuntu-24.04", files: "source/apps/desktop/release/*.AppImage\nsource/apps/desktop/release/*.deb" },
+          ];
+          const requested = process.env.PLATFORMS;
+          const selected = requested === "all"
+            ? all
+            : all.filter(({ platform }) => requested.split(",").includes(platform));
+          if (selected.length === 0) throw new Error("No desktop platforms selected.");
+          require("node:fs").appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `build_matrix=${JSON.stringify({ include: selected })}\n`,
+          );
+          NODE
       - name: Check release secrets
         env:
           PRIVATE_SOURCE_TOKEN: ${{ secrets.PRIVATE_SOURCE_TOKEN }}
@@ -81,31 +104,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: windows
-            arch: x64
-            runner: windows-2025
-            files: source/apps/desktop/release/*.exe
-          - platform: macos
-            arch: x64
-            runner: macos-15-intel
-            files: |
-              source/apps/desktop/release/*.dmg
-              source/apps/desktop/release/*.zip
-          - platform: macos
-            arch: arm64
-            runner: macos-15
-            files: |
-              source/apps/desktop/release/*.dmg
-              source/apps/desktop/release/*.zip
-          - platform: linux
-            arch: x64
-            runner: ubuntu-24.04
-            files: |
-              source/apps/desktop/release/*.AppImage
-              source/apps/desktop/release/*.deb
-    if: inputs.platforms == 'all' || contains(format(',{0},', inputs.platforms), format(',{0},', matrix.platform))
+      matrix: ${{ fromJSON(needs.prepare.outputs.build_matrix) }}
 
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
