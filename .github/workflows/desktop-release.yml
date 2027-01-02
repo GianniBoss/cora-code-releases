@@ -8,6 +8,15 @@ on:
         required: false
         default: all
         type: string
+      publish_windows:
+        description: Publish only Windows x64, without replacing the global latest release
+        required: false
+        default: false
+        type: boolean
+      expected_source_sha:
+        description: Reviewed private source commit (required for Windows-only publication)
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -29,9 +38,15 @@ jobs:
       - name: Validate platform selection
         env:
           PLATFORMS: ${{ inputs.platforms }}
+          PUBLISH_WINDOWS: ${{ inputs.publish_windows }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: |
           if [[ "$PLATFORMS" != "all" && ! "$PLATFORMS" =~ ^(windows|macos|linux)(,(windows|macos|linux))*$ ]]; then
             echo "::error::Choose all, windows, macos, linux, or a comma-separated combination."
+            exit 1
+          fi
+          if [[ "$PUBLISH_WINDOWS" == "true" ]] && [[ "$PLATFORMS" != "windows" || ! "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Windows-only publication requires platforms=windows and the reviewed source SHA."
             exit 1
           fi
       - id: select-matrix
@@ -91,9 +106,17 @@ jobs:
         run: node scripts/prepare-desktop-release.mjs
       - id: current
         if: inputs.platforms != 'all'
-        name: Select the current source for a build-only run
+        name: Select the current source for a partial build
+        env:
+          PUBLISH_WINDOWS: ${{ inputs.publish_windows }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: |
-          echo "source_sha=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          source_sha=$(git -C source rev-parse HEAD)
+          if [[ "$PUBLISH_WINDOWS" == "true" && "$source_sha" != "$EXPECTED_SOURCE_SHA" ]]; then
+            echo "::error::Private main does not match the reviewed Windows release source."
+            exit 1
+          fi
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
           version=$(node -p 'require("./source/package.json").version')
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -144,7 +167,7 @@ jobs:
   publish:
     name: Publish public release
     needs: [prepare, build]
-    if: inputs.platforms == 'all'
+    if: inputs.platforms == 'all' || (inputs.platforms == 'windows' && inputs.publish_windows)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -162,7 +185,7 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: desktop-*
+          pattern: ${{ inputs.publish_windows && 'desktop-windows-x64' || 'desktop-*' }}
           path: source/apps/desktop/release
           merge-multiple: true
       - name: Create or verify the source tag
@@ -171,8 +194,15 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
         run: node scripts/tag-private-release.mjs
-      - name: Publish Windows, Mac, and Linux installers
+      - name: Publish verified desktop installers
         working-directory: source
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/release/publish-desktop-release.mjs
+          RELEASE_SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+          PUBLISH_WINDOWS: ${{ inputs.publish_windows }}
+        run: |
+          if [[ "$PUBLISH_WINDOWS" == "true" ]]; then
+            node scripts/release/publish-desktop-release.mjs --windows-only
+          else
+            node scripts/release/publish-desktop-release.mjs
+          fi

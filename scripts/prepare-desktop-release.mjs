@@ -42,22 +42,26 @@ if (publicRepository !== "GianniBoss/cora-code-releases") {
 }
 if (!process.env.GH_TOKEN) throw new Error("The public release token is missing");
 
-const latestTag = run(
+// A Windows-only release is deliberately non-latest. Its published version
+// still reserves a tag, so the next full release must not reuse it.
+const publishedVersions = run(
   "gh",
   [
-    "release",
-    "view",
-    "--repo",
-    publicRepository,
-    "--json",
-    "tagName",
+    "api",
+    `repos/${publicRepository}/releases?per_page=100`,
+    "--paginate",
     "--jq",
-    ".tagName",
+    '.[] | select(.draft == false and .prerelease == false) | .tag_name',
   ],
   process.cwd(),
+)
+  .split(/\r?\n/)
+  .map((tag) => tag.replace(/^v/, ""))
+  .filter((version) => /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version));
+if (!publishedVersions.length) throw new Error("No published stable desktop version found");
+const latestVersion = publishedVersions.reduce((highest, version) =>
+  compareVersions(version, highest) > 0 ? version : highest,
 );
-const latestVersion = latestTag.replace(/^v/, "");
-parseVersion(latestVersion);
 
 const manifestPath = resolve(source, "package.json");
 const currentVersion = JSON.parse(readFileSync(manifestPath, "utf8")).version;
